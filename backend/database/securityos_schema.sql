@@ -7,6 +7,16 @@
 -- Extension: generate UUIDs server-side
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
+-- ── Triggers: auto-update updated_at (must exist before triggers) ────────────
+
+CREATE OR REPLACE FUNCTION set_updated_at()
+RETURNS TRIGGER AS $$
+BEGIN
+    NEW.updated_at = NOW();
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
 -- ── Organizations ────────────────────────────────────────────────────────────
 -- Each org is one business unit (SMB customer or MSP-managed client).
 -- MSP accounts have is_msp = true; their clients have msp_parent_id set.
@@ -36,6 +46,32 @@ CREATE TABLE IF NOT EXISTS organizations (
 CREATE INDEX IF NOT EXISTS idx_orgs_msp_parent ON organizations (msp_parent_id) WHERE msp_parent_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_orgs_plan ON organizations (plan);
 
+DO $$ BEGIN
+    CREATE TRIGGER trg_orgs_updated_at
+        BEFORE UPDATE ON organizations
+        FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+
+-- ── Users ────────────────────────────────────────────────────────────────────
+-- Global user accounts. Organization membership is tracked in organization_users.
+
+CREATE TABLE IF NOT EXISTS users (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    email           TEXT NOT NULL UNIQUE,
+    name            TEXT,
+    password_hash   TEXT NOT NULL,
+    disabled_at     TIMESTAMPTZ,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+DO $$ BEGIN
+    CREATE TRIGGER trg_users_updated_at
+        BEFORE UPDATE ON users
+        FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
 
 -- ── Organization Users ────────────────────────────────────────────────────────
 -- Users who can access an organization's SecurityOS dashboard.
@@ -44,17 +80,28 @@ CREATE INDEX IF NOT EXISTS idx_orgs_plan ON organizations (plan);
 CREATE TABLE IF NOT EXISTS organization_users (
     id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     org_id      UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-    email       TEXT NOT NULL,
+    user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    email       TEXT NOT NULL,                     -- snapshot (denormalized) for auditability
+    name        TEXT,                              -- snapshot (denormalized) for auditability
     role        TEXT NOT NULL DEFAULT 'viewer'
                     CHECK (role IN ('owner','admin','analyst','viewer')),
     invited_by  UUID REFERENCES organization_users(id),
     accepted_at TIMESTAMPTZ,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (org_id, user_id),
     UNIQUE (org_id, email)
 );
 
 CREATE INDEX IF NOT EXISTS idx_org_users_org ON organization_users (org_id);
 CREATE INDEX IF NOT EXISTS idx_org_users_email ON organization_users (email);
+CREATE INDEX IF NOT EXISTS idx_org_users_user ON organization_users (user_id);
+
+DO $$ BEGIN
+    CREATE TRIGGER trg_org_users_updated_at
+        BEFORE UPDATE ON organization_users
+        FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 
 -- ── Control Statuses ──────────────────────────────────────────────────────────
@@ -163,6 +210,31 @@ CREATE TABLE IF NOT EXISTS api_keys (
 CREATE INDEX IF NOT EXISTS idx_api_keys_org ON api_keys (org_id);
 CREATE INDEX IF NOT EXISTS idx_api_keys_hash ON api_keys (key_hash);
 
+-- ── Organization Invites ─────────────────────────────────────────────────────
+-- “Comms” MVP: invite tokens that can be delivered via email/SMS later.
+-- The API returns an invite token once at creation time; we only store the hash.
+
+CREATE TABLE IF NOT EXISTS organization_invites (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_id           UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    email            TEXT NOT NULL,
+    role             TEXT NOT NULL DEFAULT 'viewer'
+                        CHECK (role IN ('owner','admin','analyst','viewer')),
+    token_prefix     TEXT NOT NULL,
+    token_hash       TEXT NOT NULL UNIQUE,
+    created_by       UUID REFERENCES organization_users(id) ON DELETE SET NULL,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at       TIMESTAMPTZ,
+    accepted_at      TIMESTAMPTZ,
+    accepted_by      UUID REFERENCES organization_users(id) ON DELETE SET NULL,
+    revoked_at       TIMESTAMPTZ,
+    revoked_by       UUID REFERENCES organization_users(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_org_invites_org ON organization_invites (org_id);
+CREATE INDEX IF NOT EXISTS idx_org_invites_email ON organization_invites (email);
+CREATE INDEX IF NOT EXISTS idx_org_invites_expires ON organization_invites (expires_at) WHERE expires_at IS NOT NULL;
+
 
 -- ── Third-Party Providers ─────────────────────────────────────────────────────
 -- Normalized catalog of known security platforms.
@@ -262,23 +334,6 @@ CREATE TABLE IF NOT EXISTS audit_log (
 
 CREATE INDEX IF NOT EXISTS idx_audit_org ON audit_log (org_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_action ON audit_log (action);
-
-
--- ── Triggers: auto-update updated_at ─────────────────────────────────────────
-
-CREATE OR REPLACE FUNCTION set_updated_at()
-RETURNS TRIGGER AS $$
-BEGIN
-    NEW.updated_at = NOW();
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-DO $$ BEGIN
-    CREATE TRIGGER trg_orgs_updated_at
-        BEFORE UPDATE ON organizations
-        FOR EACH ROW EXECUTE FUNCTION set_updated_at();
-EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 DO $$ BEGIN
     CREATE TRIGGER trg_ctrl_statuses_updated_at
