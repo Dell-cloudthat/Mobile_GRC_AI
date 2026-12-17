@@ -161,7 +161,7 @@ function ControlRow({ control, privacy, impact }) {
 }
 
 export default function ReportView({ onBack }) {
-  const { scoring, profile, statuses, catalog, attestations } = useApp();
+  const { scoring, profile, statuses, catalog, attestations, auditEvents } = useApp();
   const { totalScore, issues, passing, allControls, evidenceBreakdown, categories, summary } = scoring;
   const grade = toGrade(totalScore);
 
@@ -181,6 +181,45 @@ export default function ReportView({ onBack }) {
   const today = new Date().toLocaleDateString('en-US', {
     year: 'numeric', month: 'long', day: 'numeric',
   });
+
+  // 30-day rollup from local audit events (demo/prod-safe for Vercel)
+  const rollup = useMemo(() => {
+    const days = 30;
+    const now = Date.now();
+    const start = now - days * 86400000;
+    const prevStart = now - days * 2 * 86400000;
+
+    const events = (auditEvents || []).filter(e => {
+      const t = Date.parse(e.at || e.created_at || e.ts || '');
+      return Number.isFinite(t);
+    }).map(e => ({ ...e, _t: Date.parse(e.at || e.created_at || e.ts) }));
+
+    const cur = events.filter(e => e._t >= start && e._t <= now).sort((a, b) => b._t - a._t);
+    const prev = events.filter(e => e._t >= prevStart && e._t < start).sort((a, b) => b._t - a._t);
+
+    const summarize = (list) => {
+      const controlUpdates = list.filter(e => e.type === 'control.status.update');
+      const attestCreates = list.filter(e => e.type === 'attestation.create');
+      const profileUpdates = list.filter(e => e.type === 'org.profile.update');
+      return {
+        total: list.length,
+        controlUpdates,
+        attestCreates,
+        profileUpdates,
+      };
+    };
+
+    const curS = summarize(cur);
+    const prevS = summarize(prev);
+
+    return {
+      days,
+      window: { from: new Date(start).toISOString(), to: new Date(now).toISOString() },
+      current: curS,
+      previous: prevS,
+      no_change: curS.total === 0,
+    };
+  }, [auditEvents]);
 
   // Group controls by category
   const byCategory = useMemo(() => {
@@ -456,9 +495,73 @@ export default function ReportView({ onBack }) {
           )}
         </Section>
 
-        {/* 6. Attestations */}
+        {/* 6. Monthly Change Rollup (last 30 days) */}
+        <Section title="6. 30-Day Change Rollup" defaultOpen={false}>
+          <div className="space-y-3">
+            <div className="rounded-xl bg-slate-900/60 border border-slate-800 p-3">
+              <p className="text-xs text-slate-400">
+                Window: {new Date(rollup.window.from).toLocaleDateString('en-US', { dateStyle: 'medium' })} – {new Date(rollup.window.to).toLocaleDateString('en-US', { dateStyle: 'medium' })}
+              </p>
+              <div className="grid grid-cols-3 gap-2 mt-2 text-center">
+                <div className="bg-slate-800 rounded-xl p-2.5">
+                  <p className="text-lg font-bold text-white">{rollup.current.controlUpdates.length}</p>
+                  <p className="text-[10px] text-slate-500 mt-0.5">Control changes</p>
+                </div>
+                <div className="bg-slate-800 rounded-xl p-2.5">
+                  <p className="text-lg font-bold text-white">{rollup.current.attestCreates.length}</p>
+                  <p className="text-[10px] text-slate-500 mt-0.5">Attestations</p>
+                </div>
+                <div className="bg-slate-800 rounded-xl p-2.5">
+                  <p className="text-lg font-bold text-white">{rollup.current.profileUpdates.length}</p>
+                  <p className="text-[10px] text-slate-500 mt-0.5">Profile updates</p>
+                </div>
+              </div>
+            </div>
+
+            {rollup.no_change ? (
+              <div className="rounded-xl bg-amber-500/8 border border-amber-500/20 p-3">
+                <p className="text-sm text-amber-200/90 font-semibold">No change from previous period.</p>
+                <p className="text-xs text-slate-400 mt-1">
+                  Showing the previous period summary below.
+                </p>
+                <div className="grid grid-cols-3 gap-2 mt-3 text-center">
+                  <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-2.5">
+                    <p className="text-lg font-bold text-white">{rollup.previous.controlUpdates.length}</p>
+                    <p className="text-[10px] text-slate-500 mt-0.5">Control changes</p>
+                  </div>
+                  <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-2.5">
+                    <p className="text-lg font-bold text-white">{rollup.previous.attestCreates.length}</p>
+                    <p className="text-[10px] text-slate-500 mt-0.5">Attestations</p>
+                  </div>
+                  <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-2.5">
+                    <p className="text-lg font-bold text-white">{rollup.previous.profileUpdates.length}</p>
+                    <p className="text-[10px] text-slate-500 mt-0.5">Profile updates</p>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <p className="text-[10px] text-slate-500 uppercase tracking-wider font-medium">Recent changes</p>
+                {(rollup.current.controlUpdates.slice(0, 12)).map(ev => (
+                  <div key={ev.id} className="rounded-xl bg-slate-900/50 border border-slate-800 px-3 py-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs text-white font-semibold">{ev.controlId}</p>
+                      <p className="text-[10px] text-slate-500">{new Date(ev.at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}</p>
+                    </div>
+                    <p className="text-xs text-slate-400 mt-1">
+                      {privacy !== 'REDACTED' ? (ev.actor?.name || 'User') : '[REDACTED]'} set status to <span className="text-slate-200 font-semibold">{String(ev.to || '').toUpperCase()}</span>
+                      {ev.evidence_source ? ` · ${String(ev.evidence_source).replace(/_/g, ' ')}` : ''}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </Section>
+
+        {/* 7. Attestations */}
         {attestations.length > 0 && (
-          <Section title="6. Attestations" defaultOpen={false}>
+          <Section title="7. Attestations" defaultOpen={false}>
             <div className="space-y-2">
               {attestations.map(a => {
                 const daysLeft = Math.floor((new Date(a.expiresAt) - Date.now()) / 86400000);
@@ -493,7 +596,10 @@ export default function ReportView({ onBack }) {
 
                     <div className="flex items-center justify-between text-[10px] text-slate-500">
                       {privacy !== 'REDACTED' ? (
-                        <span>Attested by {a.attesterName || 'Unknown'}</span>
+                        <span>
+                          Attested by {a.attesterName || 'Unknown'}
+                          {a.attestedAt ? ` · ${new Date(a.attestedAt).toLocaleDateString('en-US', { dateStyle: 'medium' })}` : ''}
+                        </span>
                       ) : (
                         <span>Attested by [REDACTED]</span>
                       )}
@@ -508,9 +614,9 @@ export default function ReportView({ onBack }) {
           </Section>
         )}
 
-        {/* 7. Top Remediation Priorities */}
+        {/* 8. Top Remediation Priorities */}
         {issues.length > 0 && (
-          <Section title="7. Remediation Priorities" defaultOpen={false}>
+          <Section title="8. Remediation Priorities" defaultOpen={false}>
             <div className="space-y-2">
               {issues.slice(0, 8).map((c, i) => (
                 <div key={c.id} className="flex items-center gap-3 rounded-xl bg-slate-900/60 border border-slate-800 px-3 py-2.5">

@@ -86,7 +86,8 @@ function normalizeTenant(t) {
   const name = t?.name ?? profile.businessName ?? 'Tenant';
   const attestations = t?.attestations ?? [];
   const assignments = t?.assignments ?? {};
-  return { id: t?.id ?? makeId('tenant'), name, profile, statuses, attestations, assignments };
+  const auditEvents = t?.auditEvents ?? [];
+  return { id: t?.id ?? makeId('tenant'), name, profile, statuses, attestations, assignments, auditEvents };
 }
 
 // ── Bottom Nav ────────────────────────────────────────────────────────────────
@@ -139,6 +140,7 @@ export default function SecurityOSApp() {
   const statuses = activeTenant?.statuses ?? {};
   const attestations = activeTenant?.attestations ?? [];
   const assignments = activeTenant?.assignments ?? {};
+  const auditEvents = activeTenant?.auditEvents ?? [];
 
   const scoring = calculateScore(statuses, profile, catalog);
 
@@ -153,11 +155,37 @@ export default function SecurityOSApp() {
   const updateStatus = useCallback((controlId, status, notes = null, evidenceSource = 'manual') => {
     setTenants(prev => prev.map(t => {
       if (t.id !== activeTenantId) return t;
+      const prevEntry = (t.statuses ?? {})[controlId] ?? {};
+      const actorName = (t.profile?.ownerName || t.profile?.businessName || 'Account Owner');
+      const actorEmail = t.profile?.ownerEmail || '';
+      const nowIso = new Date().toISOString();
       const nextStatuses = {
         ...(t.statuses ?? {}),
-        [controlId]: { status, notes, evidence_source: evidenceSource, last_checked: new Date().toISOString() },
+        [controlId]: {
+          ...prevEntry,
+          status,
+          notes,
+          evidence_source: evidenceSource,
+          last_checked: nowIso,
+          verified_by_name: actorName,
+          verified_by_email: actorEmail,
+        },
       };
-      return { ...t, statuses: nextStatuses };
+      const nextEvents = [
+        ...(t.auditEvents ?? []),
+        {
+          id: `evt-${Math.random().toString(16).slice(2)}-${Date.now().toString(16)}`,
+          type: 'control.status.update',
+          at: nowIso,
+          actor: { name: actorName, email: actorEmail },
+          controlId,
+          from: prevEntry?.status ?? null,
+          to: status,
+          evidence_source: evidenceSource,
+          notes,
+        },
+      ];
+      return { ...t, statuses: nextStatuses, auditEvents: nextEvents };
     }));
 
     if (backend?.token && backend?.orgId) {
@@ -225,7 +253,31 @@ export default function SecurityOSApp() {
   const addAttestation = useCallback((attestation) => {
     setTenants(prev => prev.map(t => {
       if (t.id !== activeTenantId) return t;
-      return { ...t, attestations: [...(t.attestations ?? []), attestation] };
+      const actorName = (t.profile?.ownerName || t.profile?.businessName || 'Account Owner');
+      const actorEmail = t.profile?.ownerEmail || '';
+      const nowIso = new Date().toISOString();
+      const normalized = {
+        ...attestation,
+        attesterName: attestation?.attesterName || actorName,
+        attesterEmail: attestation?.attesterEmail || actorEmail,
+        attestedAt: attestation?.attestedAt || nowIso,
+        createdAt: attestation?.createdAt || nowIso,
+      };
+      const nextEvents = [
+        ...(t.auditEvents ?? []),
+        {
+          id: `evt-${Math.random().toString(16).slice(2)}-${Date.now().toString(16)}`,
+          type: 'attestation.create',
+          at: normalized.attestedAt,
+          actor: { name: normalized.attesterName, email: normalized.attesterEmail },
+          attestationId: normalized.id,
+          providerName: normalized.providerName,
+          controlIds: normalized.controlIds || [],
+          expiresAt: normalized.expiresAt,
+          status: normalized.status,
+        },
+      ];
+      return { ...t, attestations: [...(t.attestations ?? []), normalized], auditEvents: nextEvents };
     }));
   }, [activeTenantId]);
 
@@ -304,6 +356,9 @@ export default function SecurityOSApp() {
     // Assignment APIs
     assignments,
     setAssignment,
+
+    // Audit / verification history (demo + reporting)
+    auditEvents,
 
     // Report
     openReport,

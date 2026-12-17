@@ -254,6 +254,12 @@ export default function FixView({ controlId, onBack }) {
   const sevColors = SEVERITY_COLOR[control.severity] || SEVERITY_COLOR.medium;
   const isPassing = currentStatus === STATUS.PASS;
   const categoryLabel = CATEGORY_LABEL[control.category] || control.category;
+  const verifiedBy = entry.verified_by_name || entry.verified_by_email
+    ? `${entry.verified_by_name || 'User'}${entry.verified_by_email ? ` (${entry.verified_by_email})` : ''}`
+    : null;
+  const verifiedAt = entry.last_checked
+    ? new Date(entry.last_checked).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })
+    : null;
 
   return (
     <div className="flex flex-col min-h-full">
@@ -302,6 +308,25 @@ export default function FixView({ controlId, onBack }) {
             {entry.notes && <p className="text-xs text-slate-400 mt-0.5">{entry.notes}</p>}
           </div>
         </div>
+
+        {/* Verified by + timestamp */}
+        {(verifiedBy || verifiedAt || entry.evidence_source) && (
+          <div className="rounded-xl bg-slate-900/50 border border-slate-800 px-4 py-3">
+            <p className="text-[10px] text-slate-500 uppercase tracking-wider mb-1">Verification</p>
+            <div className="text-xs text-slate-300 flex items-center gap-2">
+              <Clock size={12} className="text-slate-500 shrink-0" />
+              <span>
+                {verifiedBy ? <span className="font-semibold text-white">{verifiedBy}</span> : 'Verified'}
+                {verifiedAt ? ` · ${verifiedAt}` : ''}
+              </span>
+            </div>
+            {entry.evidence_source && (
+              <p className="text-[10px] text-slate-500 mt-1">
+                Evidence: <span className="text-slate-300">{String(entry.evidence_source).replace(/_/g, ' ')}</span>
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Why it matters */}
         <div>
