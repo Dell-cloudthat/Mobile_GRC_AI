@@ -8,6 +8,7 @@ import FixView from './views/securityos/FixView';
 import AttestView from './views/securityos/AttestView';
 import RiskView from './views/securityos/RiskView';
 import CopilotView from './views/securityos/CopilotView';
+import AdvisorView from './views/securityos/AdvisorView';
 import GlobalView from './views/securityos/GlobalView';
 import SettingsView from './views/securityos/SettingsView';
 import { calculateScore, buildDemoStatuses } from './data/scoring';
@@ -424,6 +425,7 @@ export default function SecurityOSApp() {
               {view === 'roadmap'  && <FixRoadmapView />}
               {view === 'copilot'  && <CopilotView />}
               {view === 'global'   && <GlobalView />}
+              {view === 'advisor'  && <AdvisorView onBack={() => setView('settings')} />}
               {view === 'settings' && <SettingsView />}
             </>
           )}
