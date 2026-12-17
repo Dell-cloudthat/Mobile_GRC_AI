@@ -16,35 +16,109 @@ Routes:
 """
 
 from datetime import datetime, timezone
-from typing import Dict, List, Optional
+from typing import List, Optional, Any
 
+import asyncpg
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
 from backend.evidence.attestation import (
-    Attestation, AttestationType, AttestationScope,
+    AttestationType, AttestationScope,
     CONFIRMATION_PHRASE, ALLOWED_VALIDITY_DAYS, DEFAULT_VALIDITY_DAYS,
-    create_attestation, revoke_attestation, is_active, is_expiring_soon,
-    days_until_expiry, refresh_status, to_dict,
+    create_attestation, days_until_expiry, is_expiring_soon, to_dict,
 )
 from backend.evidence.third_party_coverage import (
     PROVIDERS, PROVIDERS_BY_ID, PROVIDERS_BY_CATEGORY,
     recommend_attestation_groups, serialize_provider,
 )
+from backend.auth.security import decode_access_token
+from backend.db.queries import (
+    get_org_user,
+    get_attestation,
+    insert_attestation,
+    list_attestations,
+    revoke_attestation_row,
+    write_audit_log,
+)
 
 router = APIRouter(prefix="/api/v1/securityos", tags=["Attestations"])
+_bearer = HTTPBearer(auto_error=False)
 
-# In-memory store: {org_id: {attest_id: Attestation}}
-_attestations: Dict[str, Dict[str, Attestation]] = {}
+# Demo-mode fallback when DATABASE_URL is not set.
+_attestations_fallback: dict[str, dict[str, dict[str, Any]]] = {}
+
+
+async def _require_org_access(request: Request, org_id: str) -> Optional[dict]:
+    pool = getattr(request.app.state, "db_pool", None)
+    if pool is None:
+        return None
+
+    creds: Optional[HTTPAuthorizationCredentials] = await _bearer(request)
+    if creds is None or not creds.credentials:
+        raise HTTPException(status_code=401, detail="Missing Authorization bearer token")
+
+    try:
+        payload = decode_access_token(creds.credentials)
+    except ValueError:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+    user_id = payload.get("sub")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Invalid token payload")
+
+    async with pool.acquire() as conn:  # type: asyncpg.Connection
+        org_user = await get_org_user(conn, org_id=org_id, user_id=user_id)
+        if not org_user:
+            raise HTTPException(status_code=403, detail="No access to organization")
+        return org_user
+
+
+def _serialize_attestation_row(att: dict) -> dict:
+    now = datetime.now(tz=timezone.utc)
+    expires_at = att.get("expires_at")
+    effective_at = att.get("effective_at")
+    created_at = att.get("created_at")
+    updated_at = att.get("updated_at")
+    revoked_at = att.get("revoked_at")
+
+    def _iso(v):
+        return v.isoformat() if hasattr(v, "isoformat") and v is not None else v
+
+    expires_dt = expires_at if isinstance(expires_at, datetime) else None
+    if expires_dt is None and isinstance(expires_at, str):
+        try:
+            expires_dt = datetime.fromisoformat(expires_at)
+        except ValueError:
+            expires_dt = None
+
+    status = att.get("status")
+    if status not in ("revoked",) and expires_dt and now > expires_dt:
+        status = "expired"
+
+    days_left = None
+    if expires_dt:
+        days_left = max(0, (expires_dt - now).days)
+
+    return {
+        **att,
+        "status": status,
+        "effective_at": _iso(effective_at),
+        "expires_at": _iso(expires_at),
+        "created_at": _iso(created_at),
+        "updated_at": _iso(updated_at),
+        "revoked_at": _iso(revoked_at),
+        "days_until_expiry": days_left,
+        "expiring_soon": days_left is not None and 0 < days_left <= 14,
+    }
 
 
 # ── Pydantic models ───────────────────────────────────────────────────────────
 
 class AttestationCreate(BaseModel):
-    # Who is attesting (in production, comes from JWT — provided in request for now)
-    attested_by_name: str = Field(..., min_length=1, max_length=200)
-    attested_by_email: str = Field(..., min_length=1, max_length=200)
-    user_id: Optional[str] = None
+    # Who is attesting (derived from JWT when DB is configured; optional for demo mode)
+    attested_by_name: Optional[str] = Field(None, min_length=1, max_length=200)
+    attested_by_email: Optional[str] = Field(None, min_length=1, max_length=200)
 
     # What is being attested
     source_provider_id: Optional[str] = None   # ID from the provider catalog
@@ -62,8 +136,7 @@ class AttestationCreate(BaseModel):
 
 
 class RevokeRequest(BaseModel):
-    revoked_by_name: str = Field(..., min_length=1)
-    revoked_by_user_id: Optional[str] = None
+    revoked_by_name: Optional[str] = Field(None, min_length=1)
     reason: Optional[str] = None
 
 
@@ -101,7 +174,7 @@ def get_provider(provider_id: str):
     status_code=201,
     summary="Create a new attestation",
 )
-def create_org_attestation(org_id: str, payload: AttestationCreate, request: Request):
+async def create_org_attestation(org_id: str, payload: AttestationCreate, request: Request):
     """
     Create a new third-party coverage attestation.
 
@@ -130,12 +203,21 @@ def create_org_attestation(org_id: str, payload: AttestationCreate, request: Req
                 detail=f"Provider '{payload.source_provider_id}' not found in the coverage catalog.",
             )
 
+    org_user = await _require_org_access(request, org_id)
+
+    created_by_name = (org_user.get("name") if org_user else None) or payload.attested_by_name
+    created_by_email = (org_user.get("email") if org_user else None) or payload.attested_by_email
+    created_by_user_id = org_user["id"] if org_user else None
+
+    if not created_by_name or not created_by_email:
+        raise HTTPException(status_code=422, detail="Attester identity is required")
+
     try:
         attest = create_attestation(
             organization_id=org_id,
-            created_by_user_id=payload.user_id,
-            created_by_name=payload.attested_by_name,
-            created_by_email=payload.attested_by_email,
+            created_by_user_id=created_by_user_id,
+            created_by_name=created_by_name,
+            created_by_email=created_by_email,
             attestation_type=payload.attestation_type,
             scope_type=payload.scope_type,
             control_ids=payload.control_ids,
@@ -149,9 +231,46 @@ def create_org_attestation(org_id: str, payload: AttestationCreate, request: Req
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
-    if org_id not in _attestations:
-        _attestations[org_id] = {}
-    _attestations[org_id][attest.id] = attest
+    pool = getattr(request.app.state, "db_pool", None)
+    if pool is None:
+        _attestations_fallback.setdefault(org_id, {})[attest.id] = to_dict(attest)
+    else:
+        async with pool.acquire() as conn:  # type: asyncpg.Connection
+            await insert_attestation(
+                conn,
+                attestation={
+                    "id": attest.id,
+                    "organization_id": org_id,
+                    "created_by_user_id": created_by_user_id,
+                    "created_by_name": created_by_name,
+                    "created_by_email": created_by_email,
+                    "attestation_type": attest.attestation_type.value,
+                    "scope_type": attest.scope_type.value,
+                    "control_ids": attest.control_ids,
+                    "source_provider_id": attest.source_provider_id,
+                    "source_name": attest.source_name,
+                    "source_description": attest.source_description,
+                    "statement": attest.statement,
+                    "confirmation_phrase": attest.confirmation_phrase,
+                    "status": attest.status.value,
+                    "effective_at": attest.effective_at,
+                    "expires_at": attest.expires_at,
+                    "validity_days": attest.validity_days,
+                    "ip_address": request.client.host if request.client else None,
+                    "user_agent": request.headers.get("user-agent"),
+                    "metadata": attest.metadata,
+                },
+            )
+            await write_audit_log(
+                conn,
+                org_id=org_id,
+                org_user_id=created_by_user_id,
+                action="attestation.create",
+                resource=attest.id,
+                detail={"control_ids": attest.control_ids, "source_name": attest.source_name, "source_provider_id": attest.source_provider_id},
+                ip_address=request.client.host if request.client else None,
+                user_agent=request.headers.get("user-agent"),
+            )
 
     return {
         "attestation": to_dict(attest),
@@ -167,8 +286,9 @@ def create_org_attestation(org_id: str, payload: AttestationCreate, request: Req
     "/organizations/{org_id}/attestations",
     summary="List all attestations for an org",
 )
-def list_org_attestations(
+async def list_org_attestations(
     org_id: str,
+    request: Request,
     status: Optional[str] = None,        # "active" | "expired" | "revoked"
     include_expired: bool = False,
 ):
@@ -176,16 +296,20 @@ def list_org_attestations(
     Return all attestations for an organization.
     Refreshes expiry status before returning.
     """
-    org_attests = _attestations.get(org_id, {})
+    await _require_org_access(request, org_id)
+    pool = getattr(request.app.state, "db_pool", None)
+    if pool is None:
+        results = list((_attestations_fallback.get(org_id) or {}).values())
+    else:
+        async with pool.acquire() as conn:  # type: asyncpg.Connection
+            rows = await list_attestations(conn, org_id=org_id, status=status, include_expired=include_expired)
+        results = [_serialize_attestation_row(r) for r in rows]
 
-    results = []
-    for attest in org_attests.values():
-        refresh_status(attest)
-        if status and attest.status != status:
-            continue
-        if not include_expired and attest.status == "expired":
-            continue
-        results.append(to_dict(attest))
+    # Apply filters for demo fallback (DB query already handles most filtering)
+    if status:
+        results = [a for a in results if a.get("status") == status]
+    if not include_expired and not status:
+        results = [a for a in results if a.get("status") != "expired"]
 
     # Sort: active first, then by expiry date ascending
     results.sort(key=lambda a: (
@@ -211,18 +335,20 @@ def list_org_attestations(
     "/organizations/{org_id}/attestations/expiring",
     summary="List attestations expiring soon",
 )
-def list_expiring_attestations(org_id: str):
+async def list_expiring_attestations(org_id: str, request: Request):
     """Return active attestations that expire within the warning window (default 14 days)."""
-    org_attests = _attestations.get(org_id, {})
-    expiring = []
-    for attest in org_attests.values():
-        refresh_status(attest)
-        if is_active(attest) and is_expiring_soon(attest):
-            expiring.append({
-                **to_dict(attest),
-                "days_remaining": days_until_expiry(attest),
-            })
-    expiring.sort(key=lambda a: a["days_remaining"])
+    await _require_org_access(request, org_id)
+    pool = getattr(request.app.state, "db_pool", None)
+    if pool is None:
+        rows = list((_attestations_fallback.get(org_id) or {}).values())
+        decorated = [_serialize_attestation_row(r) for r in rows]
+    else:
+        async with pool.acquire() as conn:  # type: asyncpg.Connection
+            rows = await list_attestations(conn, org_id=org_id, status=None, include_expired=True)
+        decorated = [_serialize_attestation_row(r) for r in rows]
+
+    expiring = [a for a in decorated if a.get("status") == "active" and a.get("expiring_soon")]
+    expiring.sort(key=lambda a: a.get("days_until_expiry") or 999999)
     return {"org_id": org_id, "expiring": expiring, "total": len(expiring)}
 
 
@@ -263,51 +389,90 @@ def get_attestation_recommendations(org_id: str, control_ids: str = ""):
     "/organizations/{org_id}/attestations/{attest_id}",
     summary="Get one attestation",
 )
-def get_org_attestation(org_id: str, attest_id: str):
+async def get_org_attestation(org_id: str, attest_id: str, request: Request):
     """Return a single attestation record with current status."""
-    org_attests = _attestations.get(org_id, {})
-    attest = org_attests.get(attest_id)
+    await _require_org_access(request, org_id)
+    pool = getattr(request.app.state, "db_pool", None)
+    if pool is None:
+        attest = (_attestations_fallback.get(org_id) or {}).get(attest_id)
+    else:
+        async with pool.acquire() as conn:  # type: asyncpg.Connection
+            attest = await get_attestation(conn, org_id=org_id, attest_id=attest_id)
     if not attest:
         raise HTTPException(status_code=404, detail=f"Attestation '{attest_id}' not found")
-    refresh_status(attest)
-    return to_dict(attest)
+    return _serialize_attestation_row(attest)
 
 
 @router.post(
     "/organizations/{org_id}/attestations/{attest_id}/revoke",
     summary="Revoke an attestation",
 )
-def revoke_org_attestation(org_id: str, attest_id: str, payload: RevokeRequest):
+async def revoke_org_attestation(org_id: str, attest_id: str, payload: RevokeRequest, request: Request):
     """
     Revoke an attestation. Sets status=REVOKED with revoked_at timestamp.
     Does not delete the record — preserves full audit history.
     The calling system should re-evaluate affected controls after revocation.
     """
-    org_attests = _attestations.get(org_id, {})
-    attest = org_attests.get(attest_id)
-    if not attest:
-        raise HTTPException(status_code=404, detail=f"Attestation '{attest_id}' not found")
+    org_user = await _require_org_access(request, org_id)
+    revoked_by_name = (org_user.get("name") if org_user else None) or payload.revoked_by_name
+    revoked_by_user_id = org_user["id"] if org_user else None
 
-    if attest.status == "revoked":
-        raise HTTPException(status_code=409, detail="Attestation is already revoked.")
+    if not revoked_by_name:
+        raise HTTPException(status_code=422, detail="Revoker identity is required")
 
-    revoke_attestation(
-        attest,
-        revoked_by_user_id=payload.revoked_by_user_id,
-        revoked_by_name=payload.revoked_by_name,
-        reason=payload.reason,
-    )
+    pool = getattr(request.app.state, "db_pool", None)
+    if pool is None:
+        attest = (_attestations_fallback.get(org_id) or {}).get(attest_id)
+        if not attest:
+            raise HTTPException(status_code=404, detail=f"Attestation '{attest_id}' not found")
+        if attest.get("status") == "revoked":
+            raise HTTPException(status_code=409, detail="Attestation is already revoked.")
+        attest = {**attest, "status": "revoked", "revoked_at": datetime.now(tz=timezone.utc).isoformat(), "revoked_by_name": revoked_by_name, "revoke_reason": payload.reason}
+        _attestations_fallback.setdefault(org_id, {})[attest_id] = attest
+        affected = attest.get("control_ids") or []
+        return {
+            "attestation_id": attest_id,
+            "status": "revoked",
+            "revoked_at": attest.get("revoked_at"),
+            "revoked_by_name": revoked_by_name,
+            "affected_controls": affected,
+            "message": (
+                f"Attestation revoked. {len(affected)} control(s) will revert "
+                "to unverified status. Re-attest or connect an integration to restore coverage."
+            ),
+        }
+
+    async with pool.acquire() as conn:  # type: asyncpg.Connection
+        updated = await revoke_attestation_row(
+            conn,
+            org_id=org_id,
+            attest_id=attest_id,
+            revoked_by_user_id=revoked_by_user_id,
+            revoked_by_name=revoked_by_name,
+            reason=payload.reason,
+        )
+        if not updated:
+            existing = await get_attestation(conn, org_id=org_id, attest_id=attest_id)
+            if not existing:
+                raise HTTPException(status_code=404, detail=f"Attestation '{attest_id}' not found")
+            raise HTTPException(status_code=409, detail="Attestation is already revoked.")
+        await write_audit_log(
+            conn,
+            org_id=org_id,
+            org_user_id=revoked_by_user_id,
+            action="attestation.revoke",
+            resource=attest_id,
+            detail={"reason": payload.reason},
+            ip_address=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+        )
 
     return {
         "attestation_id": attest_id,
         "status": "revoked",
-        "revoked_at": attest.revoked_at,
-        "revoked_by_name": attest.revoked_by_name,
-        "affected_controls": attest.control_ids,
-        "message": (
-            f"Attestation revoked. {len(attest.control_ids)} control(s) will revert "
-            f"to unverified status. Re-attest or connect an integration to restore coverage."
-        ),
+        "revoked_at": updated.get("revoked_at").isoformat() if updated.get("revoked_at") else None,
+        "revoked_by_name": updated.get("revoked_by_name"),
+        "message": "Attestation revoked.",
     }
 
 
@@ -315,20 +480,25 @@ def revoke_org_attestation(org_id: str, attest_id: str, payload: RevokeRequest):
     "/organizations/{org_id}/attestations/{attest_id}/reconfirm",
     summary="Get reconfirmation prompt for an expiring attestation",
 )
-def get_reconfirm_prompt(org_id: str, attest_id: str):
+async def get_reconfirm_prompt(org_id: str, attest_id: str, request: Request):
     """
     Return the context needed to reconfirm an expiring attestation.
     The client should show the original attestation context and prompt
     for a fresh ATTEST confirmation.
     """
-    org_attests = _attestations.get(org_id, {})
-    attest = org_attests.get(attest_id)
+    await _require_org_access(request, org_id)
+    pool = getattr(request.app.state, "db_pool", None)
+    if pool is None:
+        attest = (_attestations_fallback.get(org_id) or {}).get(attest_id)
+    else:
+        async with pool.acquire() as conn:  # type: asyncpg.Connection
+            attest = await get_attestation(conn, org_id=org_id, attest_id=attest_id)
     if not attest:
         raise HTTPException(status_code=404, detail=f"Attestation '{attest_id}' not found")
-    refresh_status(attest)
+    decorated = _serialize_attestation_row(attest)
     return {
-        "attestation": to_dict(attest),
-        "reconfirm_required": attest.status in ("expired",) or is_expiring_soon(attest),
+        "attestation": decorated,
+        "reconfirm_required": decorated.get("status") in ("expired",) or decorated.get("expiring_soon"),
         "confirmation_phrase": CONFIRMATION_PHRASE,
         "validity_options": ALLOWED_VALIDITY_DAYS,
         "default_validity_days": DEFAULT_VALIDITY_DAYS,

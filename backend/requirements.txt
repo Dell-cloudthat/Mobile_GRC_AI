@@ -3,11 +3,15 @@ uvicorn[standard]==0.24.0
 pydantic==2.5.0
 python-multipart==0.0.6
 
+# PostgreSQL + auth (required for production SecurityOS)
+asyncpg==0.29.0
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+
 # SecurityOS scoring engine
 # (no additional deps — uses stdlib json and pathlib)
 
-# Optional: PostgreSQL persistence (set DATABASE_URL env var)
-# asyncpg==0.29.0
+# Optional: SQLAlchemy/Alembic migrations (not required for MVP)
 # sqlalchemy[asyncio]==2.0.23
 # alembic==1.13.0
 

@@ -3,6 +3,7 @@ import { useApp } from '../../SecurityOSApp';
 import { STATUS, CONTROLS_CATALOG } from '../../data/controls';
 import { buildDemoStatuses } from '../../data/scoring';
 import { ShieldCheck, RefreshCw, Trash2, ChevronRight } from 'lucide-react';
+import { authLogin, authRegister, bulkUpdateStatuses, updateProfile as apiUpdateProfile } from '../../lib/securityosApi';
 
 const INDUSTRIES = [
   'Medical / Dental Practice', 'Mental Health / Therapy', 'Legal Services',
@@ -32,12 +33,99 @@ function Row({ label, children }) {
 }
 
 export default function SettingsView() {
-  const { profile, setProfile, statuses, updateStatus, scoring } = useApp();
+  const { profile, setProfile, statuses, updateStatus, scoring, backend, setBackend } = useApp();
   const [saved, setSaved] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [syncMsg, setSyncMsg] = useState(null);
+  const [apiUrl, setApiUrl] = useState(backend?.apiUrl || (import.meta?.env?.VITE_SECURITYOS_API_URL || 'http://localhost:8001'));
+  const [email, setEmail] = useState(profile.ownerEmail || '');
+  const [password, setPassword] = useState('');
+  const [name, setName] = useState(profile.ownerName || '');
 
   function upd(key, val) { setProfile(p => ({ ...p, [key]: val })); }
 
-  function save() { setSaved(true); setTimeout(() => setSaved(false), 1800); }
+  async function save() {
+    setSaved(true);
+    setTimeout(() => setSaved(false), 1800);
+
+    if (!backend?.token || !backend?.orgId) return;
+
+    try {
+      await apiUpdateProfile({
+        apiUrl: backend.apiUrl,
+        token: backend.token,
+        orgId: backend.orgId,
+        profile: {
+          business_name: profile.businessName || 'Organization',
+          industry: profile.industry || '',
+          employee_count: profile.employeeCount || '',
+          revenue_range: '',
+          cloud_providers: profile.cloudProviders || [],
+          email_provider: profile.emailProvider || '',
+          sensitive_data: profile.sensitiveData || [],
+          has_insurance: null,
+          regulatory_exposure: [],
+        },
+      });
+    } catch (e) {
+      setSyncMsg(`Profile save failed: ${e.message || 'Unknown error'}`);
+    }
+  }
+
+  async function connectAndSync(mode) {
+    setSyncing(true);
+    setSyncMsg(null);
+    try {
+      const orgName = profile.businessName || 'SecurityOS Org';
+      const authRes = mode === 'register'
+        ? await authRegister({ apiUrl, email, password, name: name || null, orgName })
+        : await authLogin({ apiUrl, email, password });
+
+      const token = authRes.access_token;
+      const orgId = authRes?.orgs?.[0]?.org_id;
+      if (!token || !orgId) throw new Error('Login succeeded but no organization was available.');
+
+      setBackend({ apiUrl, token, orgId, user: authRes.user });
+
+      await apiUpdateProfile({
+        apiUrl,
+        token,
+        orgId,
+        profile: {
+          business_name: profile.businessName || orgName,
+          industry: profile.industry || '',
+          employee_count: profile.employeeCount || '',
+          revenue_range: '',
+          cloud_providers: profile.cloudProviders || [],
+          email_provider: profile.emailProvider || '',
+          sensitive_data: profile.sensitiveData || [],
+          has_insurance: null,
+          regulatory_exposure: [],
+        },
+      });
+
+      const updates = Object.entries(statuses || {}).map(([control_id, entry]) => ({
+        control_id,
+        status: entry?.status || STATUS.UNKNOWN,
+        notes: entry?.notes || null,
+      }));
+
+      if (updates.length) {
+        await bulkUpdateStatuses({ apiUrl, token, orgId, updates });
+      }
+
+      setSyncMsg(`Connected and synced to ${apiUrl}`);
+    } catch (e) {
+      setSyncMsg(e.message || 'Sync failed');
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  function disconnectBackend() {
+    setBackend(null);
+    setSyncMsg('Disconnected.');
+  }
 
   function resetDemo() {
     if (!window.confirm('Reset all control statuses to demo data?')) return;
@@ -167,6 +255,86 @@ export default function SettingsView() {
                 }`}>
                 {saved ? '✓ Saved' : 'Save Profile'}
               </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Backend sync */}
+        <div className="mt-6">
+          <p className="px-5 text-xs text-slate-500 uppercase tracking-wider mb-2">Backend Sync</p>
+          <div className="bg-slate-900 border-y border-slate-800">
+            <Row label="API URL">
+              <input
+                value={apiUrl}
+                onChange={e => setApiUrl(e.target.value)}
+                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500"
+                placeholder="http://localhost:8001"
+              />
+            </Row>
+            <Row label="Email">
+              <input
+                type="email"
+                value={email}
+                onChange={e => setEmail(e.target.value)}
+                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500"
+              />
+            </Row>
+            <Row label="Password">
+              <input
+                type="password"
+                value={password}
+                onChange={e => setPassword(e.target.value)}
+                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500"
+              />
+            </Row>
+            <Row label="Name (optional)">
+              <input
+                value={name}
+                onChange={e => setName(e.target.value)}
+                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500"
+              />
+            </Row>
+
+            <div className="px-5 py-4 space-y-2">
+              {backend?.token ? (
+                <>
+                  <div className="text-xs text-slate-400">
+                    Connected: <span className="text-slate-200">{backend.apiUrl}</span>
+                  </div>
+                  <button
+                    onClick={disconnectBackend}
+                    className="w-full py-3 rounded-xl text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
+                  >
+                    Disconnect
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    disabled={syncing}
+                    onClick={() => connectAndSync('register')}
+                    className={`w-full py-3 rounded-xl text-sm font-semibold transition-colors ${
+                      syncing ? 'bg-slate-800 text-slate-500' : 'bg-indigo-600 hover:bg-indigo-500 text-white'
+                    }`}
+                  >
+                    {syncing ? 'Syncing…' : 'Register + Sync'}
+                  </button>
+                  <button
+                    disabled={syncing}
+                    onClick={() => connectAndSync('login')}
+                    className={`w-full py-3 rounded-xl text-sm font-semibold transition-colors ${
+                      syncing ? 'bg-slate-800 text-slate-500' : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                    }`}
+                  >
+                    {syncing ? 'Syncing…' : 'Login + Sync'}
+                  </button>
+                </>
+              )}
+
+              {syncMsg && <p className="text-xs text-slate-500 mt-2">{syncMsg}</p>}
+              <p className="text-[10px] text-slate-600">
+                When connected, individual status changes also sync automatically (best-effort).
+              </p>
             </div>
           </div>
         </div>

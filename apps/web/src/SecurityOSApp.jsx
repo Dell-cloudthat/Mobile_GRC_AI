@@ -13,6 +13,7 @@ import SettingsView from './views/securityos/SettingsView';
 import { calculateScore, buildDemoStatuses } from './data/scoring';
 import { loadCatalog } from './data/controls';
 import { Shield, Map, Bot, Globe, Settings } from 'lucide-react';
+import { patchStatus } from './lib/securityosApi';
 
 // ── App Context ───────────────────────────────────────────────────────────────
 export const AppContext = createContext(null);
@@ -20,6 +21,7 @@ export const useApp = () => useContext(AppContext);
 
 const STORAGE_KEY_V2 = 'securityos_v2';
 const STORAGE_KEY_V3 = 'securityos_v3';
+const BACKEND_KEY_V1 = 'securityos_backend_v1';
 
 function loadState() {
   try {
@@ -49,6 +51,20 @@ function loadState() {
 
 function saveState(state) {
   try { localStorage.setItem(STORAGE_KEY_V3, JSON.stringify(state)); } catch {}
+}
+
+function loadBackend() {
+  try {
+    const raw = localStorage.getItem(BACKEND_KEY_V1);
+    return raw ? JSON.parse(raw) : null;
+  } catch { return null; }
+}
+
+function saveBackend(state) {
+  try {
+    if (!state) localStorage.removeItem(BACKEND_KEY_V1);
+    else localStorage.setItem(BACKEND_KEY_V1, JSON.stringify(state));
+  } catch {}
 }
 
 const DEFAULT_PROFILE = {
@@ -85,6 +101,7 @@ const NAV = [
 export default function SecurityOSApp() {
   const saved = loadState();
   const catalog = loadCatalog();
+  const [backend, setBackend] = useState(() => loadBackend());
 
   const [tenants, setTenants] = useState(() => {
     const initial = saved?.tenants?.length ? saved.tenants.map(normalizeTenant) : null;
@@ -129,6 +146,10 @@ export default function SecurityOSApp() {
     saveState({ tenants, activeTenantId });
   }, [tenants, activeTenantId]);
 
+  useEffect(() => {
+    saveBackend(backend);
+  }, [backend]);
+
   const updateStatus = useCallback((controlId, status, notes = null, evidenceSource = 'manual') => {
     setTenants(prev => prev.map(t => {
       if (t.id !== activeTenantId) return t;
@@ -138,7 +159,20 @@ export default function SecurityOSApp() {
       };
       return { ...t, statuses: nextStatuses };
     }));
-  }, [activeTenantId]);
+
+    if (backend?.token && backend?.orgId) {
+      patchStatus({
+        apiUrl: backend.apiUrl,
+        token: backend.token,
+        orgId: backend.orgId,
+        controlId,
+        status,
+        notes,
+      }).catch(() => {
+        // best-effort sync; user can re-sync from Settings
+      });
+    }
+  }, [activeTenantId, backend]);
 
   const setProfile = useCallback((updater) => {
     setTenants(prev => prev.map(t => {
@@ -291,6 +325,10 @@ export default function SecurityOSApp() {
     renameTenant,
     setView,
     view,
+
+    // Backend sync
+    backend,
+    setBackend,
   };
 
   // ── Render phases ──────────────────────────────────────────────────────────

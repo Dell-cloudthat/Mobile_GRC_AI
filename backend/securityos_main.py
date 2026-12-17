@@ -19,9 +19,12 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.api.api import router as securityos_router
+from backend.api.auth import router as auth_router
 from backend.api.tiers import router as tiers_router
 from backend.api.msp import router as msp_router
 from backend.api.attestations import router as attestations_router
+from backend.db.pool import create_pool, close_pool
+from backend.db.schema import init_securityos_schema
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("securityos")
@@ -60,6 +63,7 @@ app.add_middleware(
 # ── Routes ─────────────────────────────────────────────────────────────────────
 
 app.include_router(securityos_router)
+app.include_router(auth_router)
 app.include_router(tiers_router)
 app.include_router(msp_router)
 app.include_router(attestations_router)
@@ -93,6 +97,9 @@ async def startup():
     db_url = os.environ.get("DATABASE_URL")
     if db_url:
         logger.info("  Database: PostgreSQL (persistent)")
+        app.state.db_pool = await create_pool()
+        await init_securityos_schema(app.state.db_pool)
+        logger.info("  Database schema: initialized")
     else:
         logger.warning(
             "  DATABASE_URL not set — using in-memory storage. "
@@ -103,3 +110,9 @@ async def startup():
         logger.info("  OpenAI: configured — real LLM copilot enabled")
     else:
         logger.info("  OpenAI: not configured — copilot uses rule-based responses")
+
+
+@app.on_event("shutdown")
+async def shutdown():
+    pool = getattr(app.state, "db_pool", None)
+    await close_pool(pool)
