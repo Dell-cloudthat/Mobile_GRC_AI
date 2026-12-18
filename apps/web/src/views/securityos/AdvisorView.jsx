@@ -4,7 +4,7 @@ import { CONTROLS_CATALOG, STATUS } from '../../data/controls';
 import { parseBomCsvAsync } from '../../lib/importers/bomCsv';
 import { extractTextFromFile } from '../../lib/importers/rfpExtract';
 import { buildRfpDraft, guessQuestionListFromText } from '../../data/rfpMapping';
-import { FileUp, Shield, FileText, Download, ArrowLeft } from 'lucide-react';
+import { FileUp, Shield, FileText, Download } from 'lucide-react';
 
 function Section({ title, icon: Icon, children }) {
   return (
@@ -29,14 +29,12 @@ function downloadText(filename, text) {
 }
 
 export default function AdvisorView({ onBack }) {
-  const { statuses, profile, tenants, activeTenantId, setProfile, updateStatus } = useApp();
+  const { statuses, profile, setProfile } = useApp();
 
   const [bomState, setBomState] = useState(null);
   const [rfpState, setRfpState] = useState(null);
   const [loadingRfp, setLoadingRfp] = useState(false);
   const [error, setError] = useState(null);
-
-  const byId = useMemo(() => Object.fromEntries(CONTROLS_CATALOG.map(c => [c.id, c])), []);
 
   const coveredControls = useMemo(() => new Set(bomState?.coveredControls || []), [bomState]);
 
@@ -96,6 +94,37 @@ export default function AdvisorView({ onBack }) {
     }
   }
 
+  async function loadSampleBom() {
+    setError(null);
+    const sample = [
+      'vendor,product,version,category,notes',
+      'Microsoft,Defender for Business,,edr,Endpoint protection',
+      'Okta,Identity Cloud,,iam,SSO + MFA',
+      'Veeam,Backup & Replication,,backup,Backups',
+      'Splunk,Enterprise Security,,siem,Central logging',
+      'Cisco,Duo MFA,,iam,MFA',
+      'CrowdStrike,Falcon,,edr,EDR',
+    ].join('\\n');
+    const parsed = await parseBomCsvAsync(sample);
+    setBomState({ ...parsed, filename: 'sample-bom.csv', uploadedAt: new Date().toISOString() });
+  }
+
+  function loadSampleRfp() {
+    setError(null);
+    const text = [
+      'Security Questionnaire / RFP',
+      '',
+      '1) Do you enforce Multi-Factor Authentication (MFA) for all users and administrators?',
+      '2) Do you maintain endpoint protection / EDR on all devices?',
+      '3) Are backups configured and tested with regular restore tests?',
+      '4) Do you have an incident response plan and evidence of annual review?',
+      '5) Do you centralize security logging / SIEM and retain logs?',
+      '6) Do you encrypt all company laptops and mobile devices?',
+    ].join('\\n');
+    const questions = guessQuestionListFromText(text);
+    setRfpState({ filename: 'sample-rfp.txt', uploadedAt: new Date().toISOString(), text, questions });
+  }
+
   function exportRfpMd() {
     if (!rfpDraft) return;
     const org = profile?.businessName || 'Organization';
@@ -122,21 +151,15 @@ export default function AdvisorView({ onBack }) {
 
   return (
     <div className="flex flex-col min-h-full">
-      {/* Header */}
-      <div className="flex items-center gap-3 px-4 pt-12 pb-4 border-b border-slate-800">
-        <button
-          onClick={onBack}
-          className="w-9 h-9 rounded-xl bg-slate-800 flex items-center justify-center text-slate-400 hover:text-white shrink-0"
-        >
-          <ArrowLeft size={18} />
-        </button>
-        <div className="flex-1 min-w-0">
+      <div className="flex-1 overflow-y-auto px-5 pt-12 pb-5 space-y-5">
+        <div>
           <p className="text-xs text-slate-500 uppercase tracking-wider">Virtual Compliance CISO</p>
-          <h1 className="text-white font-bold text-base truncate">Advisor</h1>
+          <h1 className="text-white font-bold text-xl">Advisor</h1>
+          <p className="text-slate-400 text-sm mt-1">
+            Upload what you have (BOM/SBOM + RFP) and get a coverage view and a draft response.
+          </p>
         </div>
-      </div>
 
-      <div className="flex-1 overflow-y-auto px-5 py-5 space-y-5">
         {/* Quick profile fields used for attribution */}
         <Section title="Advisor setup (who is verifying)" icon={Shield}>
           <div className="space-y-3">
@@ -173,6 +196,13 @@ export default function AdvisorView({ onBack }) {
               onChange={e => handleBomFile(e.target.files?.[0] || null)}
               className="block w-full text-xs text-slate-300 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-indigo-600 file:text-white file:text-xs file:font-semibold hover:file:bg-indigo-500"
             />
+            <button
+              type="button"
+              onClick={loadSampleBom}
+              className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition-colors"
+            >
+              Use sample BOM (demo)
+            </button>
             <div className="rounded-xl bg-slate-800/50 border border-slate-700 p-3 text-xs text-slate-400">
               CSV columns supported: <span className="text-slate-200 font-semibold">vendor</span>, <span className="text-slate-200 font-semibold">product</span>, <span className="text-slate-200 font-semibold">version</span> (optional), <span className="text-slate-200 font-semibold">category</span> (optional), <span className="text-slate-200 font-semibold">notes</span> (optional)
             </div>
@@ -210,6 +240,13 @@ export default function AdvisorView({ onBack }) {
               onChange={e => handleRfpFile(e.target.files?.[0] || null)}
               className="block w-full text-xs text-slate-300 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-indigo-600 file:text-white file:text-xs file:font-semibold hover:file:bg-indigo-500"
             />
+            <button
+              type="button"
+              onClick={loadSampleRfp}
+              className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition-colors"
+            >
+              Use sample RFP (demo)
+            </button>
             {loadingRfp && <p className="text-xs text-slate-400">Extracting text…</p>}
             {rfpState && (
               <div className="rounded-xl bg-slate-800/50 border border-slate-700 p-3">
