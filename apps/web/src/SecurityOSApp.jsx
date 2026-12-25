@@ -8,11 +8,12 @@ import FixView from './views/securityos/FixView';
 import AttestView from './views/securityos/AttestView';
 import RiskView from './views/securityos/RiskView';
 import CopilotView from './views/securityos/CopilotView';
+import AdvisorView from './views/securityos/AdvisorView';
 import GlobalView from './views/securityos/GlobalView';
 import SettingsView from './views/securityos/SettingsView';
 import { calculateScore, buildDemoStatuses } from './data/scoring';
 import { loadCatalog } from './data/controls';
-import { Shield, Map, Bot, Globe, Settings } from 'lucide-react';
+import { Shield, Map, Bot, Globe, Settings, Wand2 } from 'lucide-react';
 import { patchStatus } from './lib/securityosApi';
 
 // ── App Context ───────────────────────────────────────────────────────────────
@@ -92,10 +93,10 @@ function normalizeTenant(t) {
 
 // ── Bottom Nav ────────────────────────────────────────────────────────────────
 const NAV = [
+  { id: 'advisor',  label: 'Advisor',  icon: Wand2 },
   { id: 'profile',  label: 'Profile',  icon: Shield },
   { id: 'roadmap',  label: 'Roadmap',  icon: Map },
   { id: 'copilot',  label: 'Copilot',  icon: Bot },
-  { id: 'global',   label: 'Customers',icon: Globe },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
@@ -115,7 +116,7 @@ export default function SecurityOSApp() {
     }];
   });
   const [activeTenantId, setActiveTenantId] = useState(() => saved?.activeTenantId ?? tenants?.[0]?.id ?? 'tenant-1');
-  const [view, setView] = useState('profile');
+  const [view, setView] = useState('advisor');
   const [fixControlId, setFixControlId] = useState(null);
   const [attestControlId, setAttestControlId] = useState(null);
   const [phase, setPhase] = useState(saved ? 'app' : 'onboarding');
@@ -424,6 +425,7 @@ export default function SecurityOSApp() {
               {view === 'roadmap'  && <FixRoadmapView />}
               {view === 'copilot'  && <CopilotView />}
               {view === 'global'   && <GlobalView />}
+              {view === 'advisor'  && <AdvisorView />}
               {view === 'settings' && <SettingsView />}
             </>
           )}

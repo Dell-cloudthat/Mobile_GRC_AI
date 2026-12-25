@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useApp } from '../../SecurityOSApp';
 import { STATUS, CONTROLS_CATALOG } from '../../data/controls';
 import { buildDemoStatuses } from '../../data/scoring';
-import { ShieldCheck, RefreshCw, Trash2, ChevronRight } from 'lucide-react';
+import { ShieldCheck, RefreshCw, Trash2, ChevronRight, Wand2, Globe } from 'lucide-react';
 import { authLogin, authRegister, bulkUpdateStatuses, updateProfile as apiUpdateProfile } from '../../lib/securityosApi';
 
 const INDUSTRIES = [
@@ -33,7 +33,7 @@ function Row({ label, children }) {
 }
 
 export default function SettingsView() {
-  const { profile, setProfile, statuses, updateStatus, scoring, backend, setBackend } = useApp();
+  const { profile, setProfile, statuses, updateStatus, scoring, backend, setBackend, setView } = useApp();
   const [saved, setSaved] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState(null);
@@ -334,6 +334,48 @@ export default function SettingsView() {
               {syncMsg && <p className="text-xs text-slate-500 mt-2">{syncMsg}</p>}
               <p className="text-[10px] text-slate-600">
                 When connected, individual status changes also sync automatically (best-effort).
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Advisor */}
+        <div className="mt-6">
+          <p className="px-5 text-xs text-slate-500 uppercase tracking-wider mb-2">Advisor</p>
+          <div className="bg-slate-900 border-y border-slate-800">
+            <button
+              onClick={() => setView('advisor')}
+              className="w-full flex items-center justify-between px-5 py-4 border-b border-slate-800 last:border-0 hover:bg-slate-800/50 transition-colors text-slate-300"
+            >
+              <span className="flex items-center gap-3 text-sm">
+                <Wand2 size={15} className="text-indigo-400" /> Virtual Compliance CISO
+              </span>
+              <ChevronRight size={14} className="text-slate-600" />
+            </button>
+            <div className="px-5 py-3">
+              <p className="text-xs text-slate-500">
+                Upload a BOM/SBOM and an RFP to generate a coverage gap analysis and a pre-filled RFP response draft.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Customers / MSP */}
+        <div className="mt-6">
+          <p className="px-5 text-xs text-slate-500 uppercase tracking-wider mb-2">Customers</p>
+          <div className="bg-slate-900 border-y border-slate-800">
+            <button
+              onClick={() => setView('global')}
+              className="w-full flex items-center justify-between px-5 py-4 border-b border-slate-800 last:border-0 hover:bg-slate-800/50 transition-colors text-slate-300"
+            >
+              <span className="flex items-center gap-3 text-sm">
+                <Globe size={15} className="text-indigo-400" /> Global Overview
+              </span>
+              <ChevronRight size={14} className="text-slate-600" />
+            </button>
+            <div className="px-5 py-3">
+              <p className="text-xs text-slate-500">
+                Compare tenants and spot overlapping fixes across customers.
               </p>
             </div>
           </div>
