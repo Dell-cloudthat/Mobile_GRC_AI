@@ -245,7 +245,8 @@
     "framework_mappings": {
       "nist_csf_2": ["PR.PS-02"],
       "cis_v8": ["7.3"],
-      "ftc_safeguards": ["314.4(f)"]
+      "ftc_safeguards": ["314.4(f)"],
+      "cmmc_2": ["CM.L2-3.4.7"]
     },
     "customer_message": {
       "fail": "Devices are missing security updates",
@@ -594,7 +595,8 @@
     "framework_mappings": {
       "nist_csf_2": ["DE.CM-01"],
       "cis_v8": ["8.2"],
-      "hipaa": ["164.312(b)"]
+      "hipaa": ["164.312(b)"],
+      "cmmc_2": ["AU.L2-3.3.1", "AU.L2-3.3.2", "AU.L2-3.3.3"]
     },
     "customer_message": {
       "fail": "Security logging not enabled",
@@ -768,7 +770,8 @@
       "nist_csf_2": ["RS.MA-01"],
       "cis_v8": ["17.3"],
       "hipaa": ["164.308(a)(6)"],
-      "cyber_insurance": ["incident_response_plan"]
+      "cyber_insurance": ["incident_response_plan"],
+      "cmmc_2": ["IR.L2-3.6.1", "IR.L2-3.6.2", "IR.L2-3.6.3"]
     },
     "customer_message": {
       "fail": "No incident response plan",

@@ -16,7 +16,7 @@ function openUrl(url) {
 }
 
 export default function ThreatIntelView({ onBack }) {
-  const { statuses, inventory, setIntel, intel, backend } = useApp();
+  const { statuses, inventory, setIntel, intel, backend, catalog } = useApp();
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState(null);
   const [items, setItems] = useState([]);
@@ -56,6 +56,12 @@ export default function ThreatIntelView({ onBack }) {
       return { ...v, relevance: rel };
     });
   }, [items, inventory, statuses]);
+
+  const controlById = useMemo(() => {
+    const map = new Map();
+    for (const c of (catalog || [])) map.set(c.id, c);
+    return map;
+  }, [catalog]);
 
   const now = Date.now();
   const sevenDaysAgo = now - 7 * 86400000;
@@ -136,6 +142,9 @@ export default function ThreatIntelView({ onBack }) {
           const isRelevant = (rel.score || 0) > 0;
           const controls = rel.impactedControls || [];
           const missing = rel.missingControls || [];
+          const cmmc = Array.from(new Set(
+            controls.flatMap(id => (controlById.get(id)?.framework_mappings?.cmmc_2 || []))
+          ));
 
           return (
             <div key={v.cveID} className="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-2">
@@ -191,6 +200,26 @@ export default function ThreatIntelView({ onBack }) {
                   </p>
                 )}
               </div>
+
+              {cmmc.length > 0 && (
+                <div className="pt-2 border-t border-slate-800">
+                  <p className="text-[10px] text-slate-500 uppercase tracking-wider font-medium mb-1.5">
+                    CMMC 2.0 (L2) practices impacted
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {cmmc.slice(0, 10).map(p => (
+                      <span key={p} className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400">
+                        {p}
+                      </span>
+                    ))}
+                    {cmmc.length > 10 && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-500">
+                        +{cmmc.length - 10} more
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {v.requiredAction && (
                 <div className="rounded-xl bg-slate-800/40 border border-slate-700/50 p-3">
