@@ -74,6 +74,7 @@ export const FRAMEWORK_OPTIONS = [
   { id: 'all',             label: 'All Controls',    short: 'All',     icon: '🛡️' },
   { id: 'nist_ai_rmf',    label: 'NIST AI RMF',     short: 'AI RMF',  icon: '🤖' },
   { id: 'nist_csf_2',     label: 'NIST CSF 2.0',    short: 'CSF 2.0', icon: '📋' },
+  { id: 'cmmc_2',          label: 'CMMC 2.0 (L2)',    short: 'CMMC',    icon: '🧩' },
   { id: 'hipaa',           label: 'HIPAA',            short: 'HIPAA',   icon: '🏥' },
   { id: 'pci_dss',         label: 'PCI DSS',          short: 'PCI DSS', icon: '💳' },
   { id: 'ftc_safeguards',  label: 'FTC Safeguards',   short: 'FTC',     icon: '🏦' },
