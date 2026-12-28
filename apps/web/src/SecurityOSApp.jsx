@@ -11,9 +11,10 @@ import CopilotView from './views/securityos/CopilotView';
 import AdvisorView from './views/securityos/AdvisorView';
 import GlobalView from './views/securityos/GlobalView';
 import SettingsView from './views/securityos/SettingsView';
+import ThreatIntelView from './views/securityos/ThreatIntelView';
 import { calculateScore, buildDemoStatuses } from './data/scoring';
 import { loadCatalog } from './data/controls';
-import { Shield, Map, Bot, Globe, Settings, Wand2 } from 'lucide-react';
+import { Shield, Map, Bot, Settings, Wand2, Radar } from 'lucide-react';
 import { patchStatus } from './lib/securityosApi';
 
 // ── App Context ───────────────────────────────────────────────────────────────
@@ -88,12 +89,15 @@ function normalizeTenant(t) {
   const attestations = t?.attestations ?? [];
   const assignments = t?.assignments ?? {};
   const auditEvents = t?.auditEvents ?? [];
-  return { id: t?.id ?? makeId('tenant'), name, profile, statuses, attestations, assignments, auditEvents };
+  const inventory = t?.inventory ?? null; // { rows, providers, coveredControls, filename, uploadedAt }
+  const intel = t?.intel ?? { lastSeenKevCves: [] };
+  return { id: t?.id ?? makeId('tenant'), name, profile, statuses, attestations, assignments, auditEvents, inventory, intel };
 }
 
 // ── Bottom Nav ────────────────────────────────────────────────────────────────
 const NAV = [
   { id: 'advisor',  label: 'Advisor',  icon: Wand2 },
+  { id: 'intel',    label: 'Intel',    icon: Radar },
   { id: 'profile',  label: 'Profile',  icon: Shield },
   { id: 'roadmap',  label: 'Roadmap',  icon: Map },
   { id: 'copilot',  label: 'Copilot',  icon: Bot },
@@ -142,6 +146,8 @@ export default function SecurityOSApp() {
   const attestations = activeTenant?.attestations ?? [];
   const assignments = activeTenant?.assignments ?? {};
   const auditEvents = activeTenant?.auditEvents ?? [];
+  const inventory = activeTenant?.inventory ?? null;
+  const intel = activeTenant?.intel ?? { lastSeenKevCves: [] };
 
   const scoring = calculateScore(statuses, profile, catalog);
 
@@ -361,6 +367,14 @@ export default function SecurityOSApp() {
     // Audit / verification history (demo + reporting)
     auditEvents,
 
+    // BOM/SBOM inventory (for matching + threat intel relevance)
+    inventory,
+    setInventory: (inv) => setTenants(prev => prev.map(t => (t.id === activeTenantId ? { ...t, inventory: inv } : t))),
+
+    // Threat intel per-tenant prefs
+    intel,
+    setIntel: (next) => setTenants(prev => prev.map(t => (t.id === activeTenantId ? { ...t, intel: next } : t))),
+
     // Report
     openReport,
     closeReport,
@@ -426,6 +440,7 @@ export default function SecurityOSApp() {
               {view === 'copilot'  && <CopilotView />}
               {view === 'global'   && <GlobalView />}
               {view === 'advisor'  && <AdvisorView />}
+              {view === 'intel'    && <ThreatIntelView onBack={() => setView('advisor')} />}
               {view === 'settings' && <SettingsView />}
             </>
           )}
