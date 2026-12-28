@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useApp } from '../../SecurityOSApp';
 import { CONTROLS_CATALOG, STATUS } from '../../data/controls';
 import { parseBomCsvAsync } from '../../lib/importers/bomCsv';
 import { extractTextFromFile } from '../../lib/importers/rfpExtract';
 import { buildRfpDraft, guessQuestionListFromText } from '../../data/rfpMapping';
-import { FileUp, Shield, FileText, Download, Radar, AlertTriangle, ChevronRight } from 'lucide-react';
-import { fetchKev, computeKevRelevance } from '../../lib/threatIntel/kev';
+import { FileUp, Shield, FileText, Download } from 'lucide-react';
 
 function Section({ title, icon: Icon, children }) {
   return (
@@ -30,13 +29,12 @@ function downloadText(filename, text) {
 }
 
 export default function AdvisorView({ onBack }) {
-  const { statuses, profile, setProfile, setInventory, inventory, setView, intel } = useApp();
+  const { statuses, profile, setProfile, setInventory } = useApp();
 
   const [bomState, setBomState] = useState(null);
   const [rfpState, setRfpState] = useState(null);
   const [loadingRfp, setLoadingRfp] = useState(false);
   const [error, setError] = useState(null);
-  const [kev, setKev] = useState({ items: [], fetchedAt: null, err: null });
 
   const coveredControls = useMemo(() => new Set(bomState?.coveredControls || []), [bomState]);
 
@@ -59,40 +57,6 @@ export default function AdvisorView({ onBack }) {
     if (!rfpState?.questions?.length) return null;
     return buildRfpDraft({ questions: rfpState.questions, statusesByControlId: statuses || {} });
   }, [rfpState, statuses]);
-
-  // Threat intel (KEV) — lightweight, cached in localStorage by fetchKev()
-  useEffect(() => {
-    let alive = true;
-    fetchKev()
-      .then(res => { if (alive) setKev({ items: res.items || [], fetchedAt: res.fetchedAt, err: null }); })
-      .catch(e => { if (alive) setKev({ items: [], fetchedAt: null, err: e?.message || 'Failed to load threat intel' }); });
-    return () => { alive = false; };
-  }, []);
-
-  const intelSummary = useMemo(() => {
-    const invRows = inventory?.rows || bomState?.rows || [];
-    const items = kev.items || [];
-    const enriched = items.map(v => ({ v, rel: computeKevRelevance({ vuln: v, inventoryRows: invRows, statusesByControlId: statuses || {} }) }));
-    const relevant = enriched.filter(x => (x.rel?.score || 0) > 0);
-    const new7d = enriched.filter(x => {
-      const t = Date.parse(x.v.dateAdded || '');
-      return Number.isFinite(t) && t >= (Date.now() - 7 * 86400000);
-    });
-    const relevantNew = relevant.filter(x => {
-      const t = Date.parse(x.v.dateAdded || '');
-      return Number.isFinite(t) && t >= (Date.now() - 7 * 86400000);
-    });
-    const seen = new Set(intel?.lastSeenKevCves || []);
-    const unseenRelevant = relevant.filter(x => !seen.has(x.v.cveID));
-    return {
-      total: items.length,
-      relevant: relevant.length,
-      relevantNew: relevantNew.length,
-      unseenRelevant: unseenRelevant.length,
-      sample: relevant.slice(0, 2).map(x => x.v),
-      error: kev.err,
-    };
-  }, [kev, inventory, bomState, statuses, intel]);
 
   function update(key, value) {
     setProfile((p) => ({ ...p, [key]: value }));
@@ -196,38 +160,6 @@ export default function AdvisorView({ onBack }) {
           <p className="text-slate-400 text-sm mt-1">
             Upload what you have (BOM/SBOM + RFP) and get a coverage view and a draft response.
           </p>
-        </div>
-
-        {/* Threat intel first-page alert */}
-        <div className="rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden">
-          <button
-            onClick={() => setView?.('intel')}
-            className="w-full px-5 py-4 flex items-start justify-between gap-3 hover:bg-slate-800/30 transition-colors text-left"
-          >
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-indigo-600/15 border border-indigo-500/20 flex items-center justify-center shrink-0">
-                <Radar size={18} className="text-indigo-400" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-white font-bold text-sm">Threat Intel Alerts</p>
-                {intelSummary.error ? (
-                  <p className="text-xs text-red-300 mt-0.5 flex items-center gap-1">
-                    <AlertTriangle size={12} /> {intelSummary.error}
-                  </p>
-                ) : (
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    {intelSummary.unseenRelevant > 0
-                      ? `${intelSummary.unseenRelevant} new relevant exploited vuln${intelSummary.unseenRelevant !== 1 ? 's' : ''} to review`
-                      : `${intelSummary.relevant} relevant exploited vuln${intelSummary.relevant !== 1 ? 's' : ''} matched to your environment`}
-                  </p>
-                )}
-                <p className="text-[10px] text-slate-600 mt-1">
-                  Source: CISA KEV (exploited in the wild). We flag items based on your BOM + missing controls.
-                </p>
-              </div>
-            </div>
-            <ChevronRight size={16} className="text-slate-600 mt-1 shrink-0" />
-          </button>
         </div>
 
         {/* Quick profile fields used for attribution */}

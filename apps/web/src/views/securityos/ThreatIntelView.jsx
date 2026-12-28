@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../SecurityOSApp';
 import { fetchKev, computeKevRelevance } from '../../lib/threatIntel/kev';
+import { getIntelFeed, refreshIntel } from '../../lib/securityosApi';
 import { AlertTriangle, RefreshCw, ChevronLeft, ExternalLink, Shield } from 'lucide-react';
 
 const sevBadge = (knownRansomwareCampaignUse) => {
@@ -15,7 +16,7 @@ function openUrl(url) {
 }
 
 export default function ThreatIntelView({ onBack }) {
-  const { statuses, inventory, setIntel, intel } = useApp();
+  const { statuses, inventory, setIntel, intel, backend } = useApp();
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState(null);
   const [items, setItems] = useState([]);
@@ -26,9 +27,19 @@ export default function ThreatIntelView({ onBack }) {
     setErr(null);
     setLoading(true);
     try {
-      const res = await fetchKev({ force });
-      setItems(res.items);
-      setFetchedAt(res.fetchedAt);
+      // Prefer backend pipeline when configured; fall back to direct KEV fetch for demo.
+      if (backend?.apiUrl && backend?.token) {
+        if (force) {
+          try { await refreshIntel({ apiUrl: backend.apiUrl, token: backend.token, sourceKey: 'cisa_kev', force: true }); } catch {}
+        }
+        const res = await getIntelFeed({ apiUrl: backend.apiUrl, token: backend.token, sourceKey: 'cisa_kev', limit: 200 });
+        setItems(res.items || []);
+        setFetchedAt(Date.now());
+      } else {
+        const res = await fetchKev({ force });
+        setItems(res.items);
+        setFetchedAt(res.fetchedAt);
+      }
     } catch (e) {
       setErr(e?.message || 'Failed to load threat intel');
     } finally {
