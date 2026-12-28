@@ -65,3 +65,24 @@ export async function getScore({ token, orgId, apiUrl }) {
   return apiFetch(`/api/v1/securityos/organizations/${orgId}/score`, { method: 'GET', apiUrl, token });
 }
 
+// ── Threat Intel ──────────────────────────────────────────────────────────────
+
+export async function listIntelSources({ token, apiUrl }) {
+  return apiFetch('/api/v1/securityos/intel/sources', { method: 'GET', apiUrl, token });
+}
+
+export async function refreshIntel({ token, apiUrl, sourceKey = 'cisa_kev', force = false }) {
+  const qs = new URLSearchParams();
+  if (sourceKey) qs.set('source_key', sourceKey);
+  if (force) qs.set('force', 'true');
+  return apiFetch(`/api/v1/securityos/intel/refresh?${qs.toString()}`, { method: 'POST', apiUrl, token });
+}
+
+export async function getIntelFeed({ token, apiUrl, sourceKey = 'cisa_kev', days = 0, limit = 80 }) {
+  const qs = new URLSearchParams();
+  if (sourceKey) qs.set('source_key', sourceKey);
+  if (days) qs.set('days', String(days));
+  if (limit) qs.set('limit', String(limit));
+  return apiFetch(`/api/v1/securityos/intel/feed?${qs.toString()}`, { method: 'GET', apiUrl, token });
+}
+
