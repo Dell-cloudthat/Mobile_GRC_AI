@@ -317,6 +317,80 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 
+-- ── Threat Intelligence ───────────────────────────────────────────────────────
+-- Normalized intel feed items ingested from public sources (KEV, advisories, etc.).
+-- Items are global; org-specific relevance is computed at read-time (BOM + control gaps).
+
+CREATE TABLE IF NOT EXISTS intel_sources (
+    id                       UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    source_key               TEXT NOT NULL UNIQUE,                   -- e.g. "cisa_kev"
+    name                     TEXT NOT NULL,                          -- human label
+    kind                     TEXT NOT NULL,                          -- kev_json | rss | nvd_api | vendor
+    url                      TEXT NOT NULL,
+    enabled                  BOOLEAN NOT NULL DEFAULT TRUE,
+    refresh_interval_minutes INTEGER NOT NULL DEFAULT 30,
+    last_fetched_at          TIMESTAMPTZ,
+    last_success_at          TIMESTAMPTZ,
+    last_error               TEXT,
+    created_at               TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at               TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+DO $$ BEGIN
+    CREATE TRIGGER trg_intel_sources_updated_at
+        BEFORE UPDATE ON intel_sources
+        FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+CREATE TABLE IF NOT EXISTS intel_items (
+    id                   UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    source_key           TEXT NOT NULL REFERENCES intel_sources(source_key) ON DELETE CASCADE,
+    external_id          TEXT NOT NULL,                              -- source-native id (CVE, advisory id, etc.)
+    title                TEXT,                                       -- e.g. CVE name / advisory title
+    summary              TEXT,
+    severity             TEXT,                                       -- optional normalized severity label
+    published_at         TIMESTAMPTZ,                                -- used for feed ordering
+    url                  TEXT,                                       -- canonical external link
+
+    -- KEV-specific (kept nullable so other sources can reuse the table)
+    vendor_project       TEXT,
+    product              TEXT,
+    due_date             DATE,
+    required_action      TEXT,
+    known_ransomware_use TEXT,
+
+    cve_ids              JSONB NOT NULL DEFAULT '[]',                -- ["CVE-..."]
+    tags                 JSONB NOT NULL DEFAULT '[]',                -- ["kev","ransomware",...]
+    raw                  JSONB,                                      -- raw source payload for audit/enrichment
+
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (source_key, external_id)
+);
+
+DO $$ BEGIN
+    CREATE TRIGGER trg_intel_items_updated_at
+        BEFORE UPDATE ON intel_items
+        FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+CREATE INDEX IF NOT EXISTS idx_intel_items_source_published ON intel_items (source_key, published_at DESC);
+CREATE INDEX IF NOT EXISTS idx_intel_items_external ON intel_items (source_key, external_id);
+
+CREATE TABLE IF NOT EXISTS intel_ingest_runs (
+    id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    source_key     TEXT NOT NULL REFERENCES intel_sources(source_key) ON DELETE CASCADE,
+    started_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    finished_at    TIMESTAMPTZ,
+    status         TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running','success','error','skipped')),
+    fetched_count  INTEGER NOT NULL DEFAULT 0,
+    upserted_count INTEGER NOT NULL DEFAULT 0,
+    error          TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_intel_ingest_runs_source_started ON intel_ingest_runs (source_key, started_at DESC);
+
+
 -- ── Audit Log ─────────────────────────────────────────────────────────────────
 -- Immutable record of all security-relevant actions.
 
