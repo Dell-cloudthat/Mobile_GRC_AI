@@ -81,6 +81,29 @@ async def _run_auto_validation(conn: asyncpg.Connection, *, body: str, cve_ids: 
     return 0.55, summary, citations
 
 
+async def _rate_limit(
+    conn: asyncpg.Connection,
+    *,
+    key_column: str,
+    key_user_id: str,
+    table: str,
+    window_seconds: int,
+    max_events: int,
+    action_label: str,
+) -> None:
+    """
+    Basic DB-backed throttling to reduce abuse for public/community endpoints.
+    """
+    # Note: table and key_column are static call-site strings; do not pass user input here.
+    q = (
+        f"SELECT COUNT(1) FROM {table} "
+        f"WHERE {key_column} = $1::uuid AND created_at >= (NOW() - ($2 * INTERVAL '1 second'))"
+    )
+    count = await conn.fetchval(q, key_user_id, window_seconds)
+    if int(count or 0) >= max_events:
+        raise HTTPException(status_code=429, detail=f"Rate limited: too many {action_label} requests. Please wait and try again.")
+
+
 class PostCreate(BaseModel):
     title: Optional[str] = None
     body: str
@@ -160,6 +183,15 @@ async def create_post(payload: PostCreate, request: Request, user: dict = Depend
 
     pool = get_pool(request)
     async with pool.acquire() as conn:
+        await _rate_limit(
+            conn,
+            key_column="author_user_id",
+            key_user_id=user["id"],
+            table="community_posts",
+            window_seconds=60,
+            max_events=3,
+            action_label="post",
+        )
         ai_conf, ai_summary, citations = await _run_auto_validation(conn, body=body, cve_ids=cve_ids)
         row = await conn.fetchrow(
             """
@@ -231,6 +263,15 @@ async def add_comment(post_id: str, payload: CommentCreate, request: Request, us
 
     pool = get_pool(request)
     async with pool.acquire() as conn:
+        await _rate_limit(
+            conn,
+            key_column="author_user_id",
+            key_user_id=user["id"],
+            table="community_comments",
+            window_seconds=60,
+            max_events=10,
+            action_label="comment",
+        )
         exists = await conn.fetchrow("SELECT 1 FROM community_posts WHERE id = $1::uuid AND status = 'active'", post_id)
         if not exists:
             raise HTTPException(status_code=404, detail="Post not found")
@@ -294,6 +335,15 @@ async def report_post(post_id: str, payload: ReportCreate, request: Request, use
 
     pool = get_pool(request)
     async with pool.acquire() as conn:
+        await _rate_limit(
+            conn,
+            key_column="reporter_user_id",
+            key_user_id=user["id"],
+            table="community_reports",
+            window_seconds=60,
+            max_events=5,
+            action_label="report",
+        )
         exists = await conn.fetchrow("SELECT 1 FROM community_posts WHERE id = $1::uuid", post_id)
         if not exists:
             raise HTTPException(status_code=404, detail="Post not found")
@@ -321,6 +371,15 @@ async def report_post(post_id: str, payload: ReportCreate, request: Request, use
 async def request_verification(post_id: str, payload: VerifyRequestCreate, request: Request, user: dict = Depends(require_user)):
     pool = get_pool(request)
     async with pool.acquire() as conn:
+        await _rate_limit(
+            conn,
+            key_column="requested_by_user_id",
+            key_user_id=user["id"],
+            table="community_verification_requests",
+            window_seconds=60,
+            max_events=3,
+            action_label="verification",
+        )
         post = await conn.fetchrow(
             "SELECT id, body, title FROM community_posts WHERE id = $1::uuid AND status = 'active'",
             post_id,
