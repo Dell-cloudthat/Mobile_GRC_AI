@@ -24,6 +24,7 @@ from backend.api.tiers import router as tiers_router
 from backend.api.msp import router as msp_router
 from backend.api.attestations import router as attestations_router
 from backend.api.intel import router as intel_router
+from backend.api.community import router as community_router
 from backend.db.pool import create_pool, close_pool
 from backend.db.schema import init_securityos_schema
 
@@ -69,6 +70,7 @@ app.include_router(tiers_router)
 app.include_router(msp_router)
 app.include_router(attestations_router)
 app.include_router(intel_router)
+app.include_router(community_router)
 
 
 @app.get("/health", tags=["Health"])

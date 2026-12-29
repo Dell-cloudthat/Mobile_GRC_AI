@@ -390,6 +390,136 @@ CREATE TABLE IF NOT EXISTS intel_ingest_runs (
 
 CREATE INDEX IF NOT EXISTS idx_intel_ingest_runs_source_started ON intel_ingest_runs (source_key, started_at DESC);
 
+-- ── Intel Community (public feed) ─────────────────────────────────────────────
+-- “Instagram-style” community discussions around threats and fixes.
+-- Read is public; writes require authenticated users.
+-- Verification is AI-assisted but requires moderator approval for a checkmark.
+
+CREATE TABLE IF NOT EXISTS community_user_roles (
+    user_id     UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    role        TEXT NOT NULL CHECK (role IN ('moderator')),
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS community_posts (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+
+    -- Author snapshot (preserved even if the user record changes)
+    author_user_id      UUID REFERENCES users(id) ON DELETE SET NULL,
+    author_name         TEXT NOT NULL,
+    author_email        TEXT NOT NULL,
+
+    -- Content
+    title               TEXT,
+    body                TEXT NOT NULL,
+    tags                JSONB NOT NULL DEFAULT '[]',                -- ["ransomware","cisa_kev",...]
+    cve_ids             JSONB NOT NULL DEFAULT '[]',                -- ["CVE-..."]
+    links               JSONB NOT NULL DEFAULT '[]',                -- ["https://..."]
+
+    -- Moderation / visibility
+    status              TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','hidden','removed')),
+    hidden_reason       TEXT,
+    removed_reason      TEXT,
+
+    -- Verification (AI-assisted + moderator approval)
+    verification_status TEXT NOT NULL DEFAULT 'unverified' CHECK (verification_status IN ('unverified','pending','verified','rejected')),
+    verified_at         TIMESTAMPTZ,
+    verified_by_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+
+    ai_confidence       NUMERIC(4,3),                               -- 0.000 - 1.000
+    ai_summary          TEXT,
+    ai_citations        JSONB NOT NULL DEFAULT '[]',                -- [{source, url, note}]
+    ai_last_run_at      TIMESTAMPTZ,
+
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+DO $$ BEGIN
+    CREATE TRIGGER trg_community_posts_updated_at
+        BEFORE UPDATE ON community_posts
+        FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+CREATE INDEX IF NOT EXISTS idx_community_posts_created ON community_posts (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_community_posts_status ON community_posts (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_community_posts_verification ON community_posts (verification_status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS community_comments (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    post_id          UUID NOT NULL REFERENCES community_posts(id) ON DELETE CASCADE,
+
+    author_user_id  UUID REFERENCES users(id) ON DELETE SET NULL,
+    author_name     TEXT NOT NULL,
+    author_email    TEXT NOT NULL,
+
+    body            TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','hidden','removed')),
+    hidden_reason   TEXT,
+    removed_reason  TEXT,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+DO $$ BEGIN
+    CREATE TRIGGER trg_community_comments_updated_at
+        BEFORE UPDATE ON community_comments
+        FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+CREATE INDEX IF NOT EXISTS idx_community_comments_post ON community_comments (post_id, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS community_post_reactions (
+    post_id      UUID NOT NULL REFERENCES community_posts(id) ON DELETE CASCADE,
+    user_id      UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    reaction     TEXT NOT NULL DEFAULT 'like' CHECK (reaction IN ('like')),
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (post_id, user_id, reaction)
+);
+
+CREATE INDEX IF NOT EXISTS idx_community_reactions_post ON community_post_reactions (post_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS community_reports (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    post_id          UUID REFERENCES community_posts(id) ON DELETE CASCADE,
+    comment_id       UUID REFERENCES community_comments(id) ON DELETE CASCADE,
+    reporter_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    reason           TEXT NOT NULL,
+    detail           TEXT,
+    status           TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','reviewed','dismissed','actioned')),
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+DO $$ BEGIN
+    CREATE TRIGGER trg_community_reports_updated_at
+        BEFORE UPDATE ON community_reports
+        FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+CREATE INDEX IF NOT EXISTS idx_community_reports_status ON community_reports (status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS community_verification_requests (
+    id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    post_id             UUID NOT NULL REFERENCES community_posts(id) ON DELETE CASCADE,
+    requested_by_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    note               TEXT,
+    status             TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected','cancelled')),
+    decided_by_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    decided_at         TIMESTAMPTZ,
+    decision_note      TEXT,
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+DO $$ BEGIN
+    CREATE TRIGGER trg_community_verification_requests_updated_at
+        BEFORE UPDATE ON community_verification_requests
+        FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+CREATE INDEX IF NOT EXISTS idx_community_verification_requests_post ON community_verification_requests (post_id, created_at DESC);
+
 
 -- ── Audit Log ─────────────────────────────────────────────────────────────────
 -- Immutable record of all security-relevant actions.
