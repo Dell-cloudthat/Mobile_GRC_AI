@@ -86,3 +86,36 @@ export async function getIntelFeed({ token, apiUrl, sourceKey = 'cisa_kev', days
   return apiFetch(`/api/v1/securityos/intel/feed?${qs.toString()}`, { method: 'GET', apiUrl, token });
 }
 
+// ── Intel Community ───────────────────────────────────────────────────────────
+
+export async function getCommunityFeed({ apiUrl, before = null, limit = 25 }) {
+  const qs = new URLSearchParams();
+  if (limit) qs.set('limit', String(limit));
+  if (before) qs.set('before', before);
+  return apiFetch(`/api/v1/securityos/community/feed?${qs.toString()}`, { method: 'GET', apiUrl });
+}
+
+export async function createCommunityPost({ apiUrl, token, title = null, body, tags = [] }) {
+  return apiFetch('/api/v1/securityos/community/posts', { method: 'POST', apiUrl, token, body: { title, body, tags } });
+}
+
+export async function getCommunityPost({ apiUrl, postId }) {
+  return apiFetch(`/api/v1/securityos/community/posts/${postId}`, { method: 'GET', apiUrl });
+}
+
+export async function addCommunityComment({ apiUrl, token, postId, body }) {
+  return apiFetch(`/api/v1/securityos/community/posts/${postId}/comments`, { method: 'POST', apiUrl, token, body: { body } });
+}
+
+export async function toggleCommunityLike({ apiUrl, token, postId }) {
+  return apiFetch(`/api/v1/securityos/community/posts/${postId}/like`, { method: 'POST', apiUrl, token });
+}
+
+export async function reportCommunityPost({ apiUrl, token, postId, reason, detail = null }) {
+  return apiFetch(`/api/v1/securityos/community/posts/${postId}/report`, { method: 'POST', apiUrl, token, body: { reason, detail } });
+}
+
+export async function requestCommunityVerification({ apiUrl, token, postId, note = null }) {
+  return apiFetch(`/api/v1/securityos/community/posts/${postId}/verify-request`, { method: 'POST', apiUrl, token, body: { note } });
+}
+

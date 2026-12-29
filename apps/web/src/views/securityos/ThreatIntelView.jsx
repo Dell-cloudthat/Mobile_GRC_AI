@@ -3,6 +3,7 @@ import { useApp } from '../../SecurityOSApp';
 import { fetchKev, computeKevRelevance } from '../../lib/threatIntel/kev';
 import { getIntelFeed, refreshIntel } from '../../lib/securityosApi';
 import { AlertTriangle, RefreshCw, ChevronLeft, ExternalLink, Shield } from 'lucide-react';
+import ThreatIntelCommunityView from './ThreatIntelCommunityView';
 
 const sevBadge = (knownRansomwareCampaignUse) => {
   if (String(knownRansomwareCampaignUse || '').toLowerCase() === 'known') {
@@ -22,6 +23,7 @@ export default function ThreatIntelView({ onBack }) {
   const [items, setItems] = useState([]);
   const [fetchedAt, setFetchedAt] = useState(null);
   const [filter, setFilter] = useState('relevant'); // relevant | all | new
+  const [tab, setTab] = useState('intel'); // intel | community
 
   async function load(force = false) {
     setErr(null);
@@ -88,20 +90,45 @@ export default function ThreatIntelView({ onBack }) {
         </button>
         <div className="flex-1 min-w-0">
           <p className="text-xs text-slate-500 uppercase tracking-wider">Threat Intelligence</p>
-          <h1 className="text-white font-bold text-base truncate">Known Exploited Vulnerabilities</h1>
+          <h1 className="text-white font-bold text-base truncate">{tab === 'community' ? 'Community Feed' : 'Known Exploited Vulnerabilities'}</h1>
           <p className="text-[10px] text-slate-600 mt-0.5">Updated: {updatedLabel}</p>
         </div>
-        <button
-          disabled={loading}
-          onClick={() => load(true)}
-          className="w-9 h-9 rounded-xl bg-slate-800 flex items-center justify-center text-slate-400 hover:text-white disabled:opacity-40 shrink-0"
-          title="Refresh"
-        >
-          <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
-        </button>
+        {tab === 'intel' && (
+          <button
+            disabled={loading}
+            onClick={() => load(true)}
+            className="w-9 h-9 rounded-xl bg-slate-800 flex items-center justify-center text-slate-400 hover:text-white disabled:opacity-40 shrink-0"
+            title="Refresh"
+          >
+            <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
+          </button>
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto px-5 py-5 space-y-4">
+        {/* Tabs */}
+        <div className="flex gap-2">
+          {[
+            { id: 'intel', label: 'Intel' },
+            { id: 'community', label: 'Community' },
+          ].map(x => (
+            <button
+              key={x.id}
+              onClick={() => setTab(x.id)}
+              className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors ${
+                tab === x.id
+                  ? 'bg-indigo-600/15 border-indigo-500/25 text-indigo-300'
+                  : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700'
+              }`}
+            >
+              {x.label}
+            </button>
+          ))}
+        </div>
+
+        {tab === 'community' && <ThreatIntelCommunityView />}
+        {tab === 'community' ? null : (
+          <>
         {/* Filters */}
         <div className="flex gap-2">
           {[
@@ -218,6 +245,8 @@ export default function ThreatIntelView({ onBack }) {
               Try “All” or upload a BOM so relevance matching can work.
             </p>
           </div>
+        )}
+          </>
         )}
       </div>
     </div>
